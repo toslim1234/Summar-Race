@@ -1,0 +1,17 @@
+node_modules
+dist
+.vercel/
+.env*
+shots/critic-*/
+*.log
+*.mp4
+*.webm
+.worktrees/
+# research scratch
+refs/web/
+scripts/_refgrab.mjs
+
+# large capture sets (keep the repo lean)
+shots/
+media/
+refs/

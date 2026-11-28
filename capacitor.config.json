@@ -1,0 +1,8 @@
+{
+  "appId": "com.summercycle.rally",
+  "appName": "Summer Cycle Rally",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  }
+}

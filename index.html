@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f2c028'/%3E%3C/svg%3E" />
+    <title>Summer Cycle Rally — an open-world countryside drive</title>
+    <meta name="description" content="A Ghibli- and Shinkai-style open-world rally drive through the Japanese countryside: a hand-built coupé, dirt trails, jumps and lap racing at four times of day, with every mesh, texture and sound generated in code. Plays in your browser." />
+    <meta name="theme-color" content="#f3ead6" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Summer Cycle Rally" />
+    <meta property="og:title" content="Summer Cycle Rally" />
+    <meta property="og:description" content="A Ghibli- and Shinkai-style open-world rally drive through the Japanese countryside: a hand-built coupé, dirt trails, jumps and lap racing at four times of day, with every mesh, texture and sound generated in code." />
+    <meta property="og:url" content="https://starknightt.github.io/summer-cycle/" />
+    <meta property="og:image" content="https://starknightt.github.io/summer-cycle/og.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta property="og:image:alt" content="A rally coupé on a dirt trail past flooded rice paddies at sunset, under the title Summer Cycle Rally" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Summer Cycle Rally" />
+    <meta name="twitter:description" content="A Ghibli- and Shinkai-style open-world rally drive through the Japanese countryside: a hand-built coupé, dirt trails, jumps and lap racing at four times of day, with every mesh, texture and sound generated in code." />
+    <meta name="twitter:image" content="https://starknightt.github.io/summer-cycle/og.jpg" />
+    <meta name="twitter:image:alt" content="A rally coupé on a dirt trail past flooded rice paddies at sunset, under the title Summer Cycle Rally" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #f4ecd8; }
+      canvas { display: block; }
+      #fade {
+        position: fixed; inset: 0; background: #f6efdc; pointer-events: none; z-index: 12;
+      }
+
+      /* ------------------------------------------------------------ car HUD */
+      #dash {
+        position: fixed; right: 26px; bottom: 22px; z-index: 6;
+        display: flex; align-items: flex-end; gap: 16px;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+        color: #fff8e8; text-shadow: 0 1px 4px rgba(30, 22, 12, 0.55);
+        pointer-events: none; user-select: none; -webkit-user-select: none;
+      }
+      #dash .speed { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; }
+      #dash .speed b {
+        font-size: clamp(44px, 5vw, 76px); font-weight: 500; letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right;
+      }
+      #dash .speed span { font-size: 10px; letter-spacing: 0.34em; color: rgba(255, 248, 232, 0.72); margin-top: 3px; }
+      #dash .side { display: flex; flex-direction: column; gap: 7px; min-width: 138px; padding-bottom: 8px; }
+      #dash .gear-row { display: flex; align-items: center; gap: 9px; justify-content: flex-end; }
+      #gear {
+        display: grid; place-items: center; width: 34px; height: 34px; flex: none;
+        border: 1px solid rgba(255, 248, 232, 0.5); border-radius: 7px;
+        font-size: 20px; font-weight: 600; background: rgba(20, 26, 30, 0.28);
+      }
+      #gear.shift { border-color: #ffd97a; color: #ffd97a; }
+      #surf {
+        font-size: 9px; letter-spacing: 0.22em; text-transform: uppercase;
+        color: rgba(255, 248, 232, 0.7); text-align: right;
+      }
+      #surf[data-kind="dirt"] { color: #f0c58a; }
+      #surf[data-kind="grass"] { color: #bfe08a; }
+      #surf[data-kind="water"] { color: #9fd8e8; }
+      #dash .bar { position: relative; height: 6px; border-radius: 4px; background: rgba(255, 248, 232, 0.18); overflow: hidden; }
+      #dash .bar i { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); border-radius: 4px; }
+      #rpm-fill { background: linear-gradient(90deg, #ffd97a, #ff9c4a 70%, #e8503a); }
+      #nitro-fill { background: linear-gradient(90deg, #6fd8ff, #4a9cff); }
+      #dash .bar.dent { height: 4px; margin-top: 2px; }
+      #damage-fill { background: linear-gradient(90deg, #9a958a, #e8503a); }
+      #dash .lbl { font-size: 8px; letter-spacing: 0.32em; color: rgba(255, 248, 232, 0.5); text-align: right; margin-top: -4px; }
+
+      #race {
+        position: fixed; left: 26px; top: 22px; z-index: 6;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+        color: #fff8e8; text-shadow: 0 1px 4px rgba(30, 22, 12, 0.55);
+        pointer-events: none; user-select: none; -webkit-user-select: none;
+      }
+      #race .row { display: flex; align-items: baseline; gap: 10px; }
+      #race .lab { font-size: 10px; letter-spacing: 0.32em; color: rgba(255, 248, 232, 0.6); }
+      #lap { font-size: 24px; font-weight: 600; min-width: 1.2ch; }
+      #laptime { font-size: clamp(26px, 2.6vw, 38px); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+      #best { margin-top: 2px; font-size: 11px; letter-spacing: 0.14em; color: rgba(255, 248, 232, 0.65); }
+      #next { margin-top: 9px; font-size: 11px; letter-spacing: 0.18em; color: #ffd97a; }
+      #trail { margin-top: 4px; font-size: 10px; letter-spacing: 0.16em; color: #e0b884; min-height: 1.2em; }
+
+      #mapwrap {
+        position: fixed; right: 24px; top: 20px; z-index: 6; width: 150px; height: 150px;
+        border-radius: 12px; background: rgba(24, 30, 34, 0.22);
+        border: 1px solid rgba(255, 248, 232, 0.22); backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px); pointer-events: none;
+      }
+      #map { display: block; width: 150px; height: 150px; }
+
+      #msg {
+        position: fixed; left: 50%; top: 23%; transform: translateX(-50%); z-index: 7;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+        font-style: italic; letter-spacing: 0.12em; color: #fff8e8; text-align: center; white-space: nowrap;
+        text-shadow: 0 2px 14px rgba(30, 20, 10, 0.65); font-size: clamp(20px, 2vw, 30px);
+        pointer-events: none; user-select: none; -webkit-user-select: none;
+        transition: opacity 0.3s ease;
+      }
+      #msg.big { font-size: clamp(60px, 9vw, 120px); font-weight: 600; letter-spacing: 0.05em; font-style: normal; }
+      #msg.warn { color: #ffb08a; }
+
+      /* ------------------------------------------------------------ touch */
+      #touch { display: none; position: fixed; inset: 0; z-index: 8; pointer-events: none; }
+      body.touch #touch { display: block; }
+      #touch button {
+        pointer-events: auto; touch-action: none; position: absolute; margin: 0;
+        border: 1px solid rgba(255, 248, 232, 0.4); background: rgba(24, 30, 34, 0.3);
+        color: #fff8e8; border-radius: 50%; width: 76px; height: 76px;
+        font: 600 11px/1 "Georgia", "Times New Roman", serif; letter-spacing: 0.08em;
+        backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+        user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+      }
+      #touch button.on { background: rgba(255, 220, 130, 0.38); border-color: rgba(255, 236, 180, 0.8); }
+      #t-left { left: calc(18px + env(safe-area-inset-left)); bottom: calc(108px + env(safe-area-inset-bottom)); }
+      #t-right { left: calc(104px + env(safe-area-inset-left)); bottom: calc(108px + env(safe-area-inset-bottom)); }
+      #t-gas { right: calc(18px + env(safe-area-inset-right)); bottom: calc(104px + env(safe-area-inset-bottom)); width: 88px; height: 88px; }
+      #t-brake { right: calc(114px + env(safe-area-inset-right)); bottom: calc(108px + env(safe-area-inset-bottom)); }
+      #t-hand { right: calc(18px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 64px; height: 64px; }
+      #t-nitro { right: calc(92px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 64px; height: 64px; }
+      body.touch #dash { bottom: calc(206px + env(safe-area-inset-bottom)); right: calc(16px + env(safe-area-inset-right)); }
+      body.touch #dash .speed b { font-size: clamp(34px, 4.4vw, 56px); }
+      body.touch #mapwrap { width: 110px; height: 110px; }
+      body.touch #map { width: 110px; height: 110px; }
+      @media (max-width: 720px) {
+        #dash { right: 14px; bottom: 16px; }
+        #race { left: 14px; top: 14px; }
+        #mapwrap { right: 14px; top: 12px; width: 110px; height: 110px; }
+        #map { width: 110px; height: 110px; }
+        #next { font-size: 10px; }
+      }
+
+      /* ------------------------------------------------------------ pause */
+      #pause {
+        position: fixed; inset: 0; z-index: 15; display: grid; place-items: center;
+        background: radial-gradient(ellipse at 50% 46%, rgba(246, 239, 220, 0.8), rgba(240, 230, 206, 0.62) 70%, rgba(226, 212, 184, 0.7));
+        backdrop-filter: blur(3px) saturate(0.85); -webkit-backdrop-filter: blur(3px) saturate(0.85);
+        opacity: 0; visibility: hidden; transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+        cursor: pointer; user-select: none; -webkit-user-select: none; color: #2f3944;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+      }
+      #pause.on { opacity: 1; visibility: visible; transition: opacity 0.35s ease; }
+      #pause .pgrain {
+        position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; opacity: 0.5;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.38 0 0 0 0 0.28 0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      #pause .pcard { position: relative; display: flex; flex-direction: column; align-items: center; transform: translateY(6px); transition: transform 0.5s cubic-bezier(0.25, 0.8, 0.3, 1); }
+      #pause.on .pcard { transform: none; }
+      #pause .ptitle { font-size: clamp(14px, 0.85vw, 17px); letter-spacing: 0.42em; text-indent: 0.42em; color: #6d675d; text-transform: uppercase; }
+      #pause .phead {
+        margin-top: 10px; font-size: clamp(40px, 3.6vw, 64px); font-style: italic; letter-spacing: 0.1em; line-height: 1.1;
+        font-family: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; opacity: 0.9; text-shadow: 0 0 1px rgba(47, 57, 68, 0.3);
+      }
+      #pause .prule { margin: 18px 0 20px; width: 64px; height: 1px; background: repeating-linear-gradient(90deg, rgba(120, 104, 80, 0.45) 0 7px, transparent 7px 13px); }
+      #pause .pkeys { display: grid; grid-template-columns: auto auto; gap: 0.5em 1.5em; margin: 0; font-size: clamp(15px, 0.95vw, 19px); }
+      #pause .pkeys dt { text-align: right; font-weight: 600; color: #4a4d52; letter-spacing: 0.08em; white-space: pre; }
+      #pause .pkeys dd { margin: 0; color: #6f685d; font-style: italic; letter-spacing: 0.04em; }
+      #pause .pgo { margin-top: 26px; font-size: clamp(18px, 1.1vw, 22px); letter-spacing: 0.16em; color: #3d4650; animation: breathe 2.6s ease-in-out infinite; }
+      #pause .pnote { margin-top: 10px; font-size: clamp(12px, 0.72vw, 14px); letter-spacing: 0.1em; color: #8a8274; }
+      #pause .pnote b { font-weight: 600; color: #6a6356; }
+      @media (prefers-reduced-motion: reduce) { #pause .pgo { animation: none; } }
+
+      /* ------------------------------------------------------------ loader */
+      #loader {
+        --p: 0; --track: min(760px, 72vw); --s: 0.8; --ink: #2e2a33;
+        position: fixed; inset: 0; z-index: 20; overflow: hidden; background: #f4ecd8;
+        cursor: default; user-select: none; -webkit-user-select: none;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+      }
+      #loader.go { cursor: pointer; }
+      #wash { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #grain {
+        position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; opacity: 0.55;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.38 0 0 0 0 0.28 0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E"),
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='900'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.018' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0.55 0 0 0 0 0.47 0 0 0 0 0.33 0 0 0 0.07 0'/%3E%3C/filter%3E%3Crect width='900' height='900' filter='url(%23f)'/%3E%3C/svg%3E");
+      }
+      #stage {
+        position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        will-change: opacity, transform;
+      }
+      .title { display: flex; align-items: flex-start; gap: 18px; color: #2f3944; transform: translateX(14px); }
+      .title h1 {
+        margin: 0; font-weight: 400; font-size: calc(34px + 30px * var(--s)); letter-spacing: 0.14em; line-height: 1.1;
+        font-family: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Yu Mincho", "Hiragino Mincho ProN", serif;
+        text-shadow: 0 0 1px rgba(47, 57, 68, 0.35); opacity: 0.9; white-space: nowrap;
+      }
+      .seal {
+        margin-top: 10px; width: 25px; height: 25px; border-radius: 4px; background: #b9463c; color: #f7ecd9;
+        display: grid; place-items: center; font-size: 15px; box-shadow: inset 0 0 0 1.5px rgba(247, 236, 217, 0.55);
+        font-family: "Yu Mincho", "Hiragino Mincho ProN", "MS PMincho", serif; transform: rotate(-4deg); opacity: 0.88;
+      }
+      .sub {
+        margin: 12px 0 0; display: flex; align-items: center; gap: 14px; color: #6d675d;
+      }
+      .sub .jp {
+        font-size: calc(13px + 5px * var(--s)); letter-spacing: 0.5em; text-indent: 0.5em;
+        font-family: "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "MS PMincho", "Noto Serif CJK JP", serif;
+      }
+      .sub .rule { width: 26px; height: 1px; background: rgba(109, 103, 93, 0.45); }
+      .sub .en { font-style: italic; font-size: 15px; letter-spacing: 0.36em; }
+      .scene { position: relative; width: var(--track); height: calc(150px * var(--s)); margin-top: calc(44px * var(--s) / 0.8); }
+      .guide { position: absolute; left: 0; right: 0; bottom: 6px; height: 1px;
+        background: repeating-linear-gradient(90deg, rgba(120, 104, 80, 0.32) 0 7px, transparent 7px 13px); }
+      .clip, .clip > div { position: absolute; left: 0; bottom: 0; width: var(--track); height: 30px; will-change: transform;
+        transition: transform 0.9s cubic-bezier(0.25, 0.8, 0.3, 1); }
+      .clip { overflow: hidden; transform: translateX(calc((var(--p) - 1) * var(--track))); }
+      .clip > div { transform: translateX(calc((1 - var(--p)) * var(--track))); }
+      .clip svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .rider {
+        position: absolute; left: 0; bottom: 3px; width: 240px; height: 170px; transform-origin: 0 100%;
+        transform: translateX(calc(var(--p) * var(--track) - 184px * var(--s))) scale(var(--s));
+        transition: transform 0.9s cubic-bezier(0.25, 0.8, 0.3, 1); will-change: transform;
+      }
+      .rider > * { position: absolute; }
+      .bob { inset: 0; animation: bob 0.55s ease-in-out infinite alternate; }
+      .bob > * { position: absolute; }
+      .full { left: 0; top: 0; width: 240px; height: 170px; overflow: visible; }
+      .wheel { width: 68px; height: 68px; top: 96px; animation: spin 0.62s linear infinite; }
+      .wheel.r { left: 26px; } .wheel.f { left: 146px; }
+      .pivot { position: absolute; width: 0; height: 0; }
+      .pivot > svg { position: absolute; overflow: visible; }
+      .crank { left: 112px; top: 131px; animation: spin 1.1s linear infinite; }
+      .thigh { left: 98px; top: 74px; animation: thigh 1.1s linear infinite; }
+      .shin { left: 0; top: 36px; animation: shin 1.1s linear infinite; }
+      .far, .far .shin { animation-delay: -0.55s; }
+      .tail { left: 110.5px; top: 28.5px; animation: sway 1.7s ease-in-out infinite alternate; }
+      .loader-car { position: absolute; left: 0; top: 0; width: 240px; height: 170px; overflow: visible; }
+      .cwheel { transform-box: view-box; transform-origin: 58px 128px; animation: spin 0.9s linear infinite; }
+      .cwheel.r { transform-origin: 188px 128px; }
+      .rider .shadow { left: 18px; top: 146px; width: 204px; height: 11px; }
+      .shadow { left: 20px; top: 158px; width: 200px; height: 12px; border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(70, 60, 50, 0.26), rgba(70, 60, 50, 0)); }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-1.2px); } }
+      @keyframes sway { from { transform: rotate(-7deg); } to { transform: rotate(5deg); } }
+      @keyframes thigh {
+        0% { transform: rotate(-71deg); } 8.33% { transform: rotate(-73.2deg); } 16.67% { transform: rotate(-68.2deg); }
+        25% { transform: rotate(-57.8deg); } 33.33% { transform: rotate(-44.9deg); } 41.67% { transform: rotate(-32.8deg); }
+        50% { transform: rotate(-27deg); } 58.33% { transform: rotate(-28.8deg); } 66.67% { transform: rotate(-34.2deg); }
+        75% { transform: rotate(-41.9deg); } 83.33% { transform: rotate(-51.7deg); } 91.67% { transform: rotate(-62.5deg); }
+        100% { transform: rotate(-71deg); }
+      }
+      @keyframes shin {
+        0% { transform: rotate(102.8deg); } 8.33% { transform: rotate(94.8deg); } 16.67% { transform: rotate(80.6deg); }
+        25% { transform: rotate(63.1deg); } 33.33% { transform: rotate(45.1deg); } 41.67% { transform: rotate(31.2deg); }
+        50% { transform: rotate(30.6deg); } 58.33% { transform: rotate(43.8deg); } 66.67% { transform: rotate(61.6deg); }
+        75% { transform: rotate(79.3deg); } 83.33% { transform: rotate(93.8deg); } 91.67% { transform: rotate(102.5deg); }
+        100% { transform: rotate(102.8deg); }
+      }
+      .lines { position: relative; height: 26px; margin-top: calc(30px * var(--s) / 0.8); width: 560px; text-align: center; }
+      .lines span {
+        position: absolute; inset: 0; font-style: italic; font-size: calc(11px + 6px * var(--s)); letter-spacing: 0.08em; color: #6f685d;
+        transition: opacity 0.3s ease-in, transform 0.3s ease-in; opacity: 0; transform: translateY(-4px);
+      }
+      /* The outgoing line is gone before the next one rises in: they never overlap. */
+      .lines span.on { opacity: 1; transform: none; transition: opacity 0.6s ease-out 0.32s, transform 0.6s ease-out 0.32s; }
+      .lines span.prompt { color: #3d4650; letter-spacing: 0.16em; font-size: calc(11px + 8px * var(--s)); }
+      .lines span.prompt.on { animation: breathe 2.6s ease-in-out infinite; }
+      @keyframes breathe { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+      .hint { margin-top: 14px; height: 16px; font-size: 13px; letter-spacing: 0.14em; color: #8a8274; opacity: 0; transition: opacity 1.2s ease 0.4s; }
+      #loader.go .hint { opacity: 0.75; }
+      .hint b { font-weight: 600; color: #6a6356; }
+
+      .mote { position: absolute; border-radius: 50%; pointer-events: none;
+        background: radial-gradient(circle, rgba(255, 246, 214, 0.95), rgba(255, 236, 180, 0.35) 45%, rgba(255, 236, 180, 0) 70%);
+        animation: drift var(--d) ease-in-out infinite; animation-delay: var(--dl); opacity: 0; }
+      @keyframes drift {
+        0% { transform: translate(0, 0); opacity: 0; } 15% { opacity: 0.9; }
+        50% { transform: translate(var(--x1), -70px); } 85% { opacity: 0.8; }
+        100% { transform: translate(var(--x2), -150px); opacity: 0; }
+      }
+      .petal { position: absolute; top: -30px; width: 11px; height: 7px; border-radius: 80% 10% 80% 10%;
+        background: linear-gradient(135deg, #fbf1ee, #f1cfc9); box-shadow: inset 0 0 0 0.6px rgba(160, 110, 100, 0.35);
+        animation: fall var(--d) linear infinite; animation-delay: var(--dl); }
+      @keyframes fall {
+        0% { transform: translate(0, 0) rotate(0); opacity: 0; } 8% { opacity: 0.85; }
+        25% { transform: translate(calc(var(--x) * 0.3), 28vh) rotate(160deg); }
+        50% { transform: translate(calc(var(--x) * 0.45), 55vh) rotate(320deg); }
+        75% { transform: translate(calc(var(--x) * 0.8), 80vh) rotate(480deg); } 92% { opacity: 0.7; }
+        100% { transform: translate(var(--x), 110vh) rotate(620deg); opacity: 0; }
+      }
+      .fly { position: absolute; left: 0; top: 0; width: 0; height: 0; animation: flit 17s ease-in-out infinite; }
+      .fly i { position: absolute; top: -7px; width: 11px; height: 14px; background: #f2d04a; border-radius: 70% 70% 40% 40%;
+        box-shadow: inset 0 0 0 0.7px rgba(120, 90, 30, 0.45); animation: flap 0.19s ease-in-out infinite alternate; }
+      .fly i:first-child { right: 0; transform-origin: 100% 60%; background: #f6dc6a; }
+      .fly i:last-child { left: 0; transform-origin: 0 60%; }
+      @keyframes flap { from { transform: scaleX(1); } to { transform: scaleX(0.2); } }
+      @keyframes flit {
+        0% { transform: translate(64vw, 30vh); } 12% { transform: translate(69vw, 24vh); } 25% { transform: translate(74vw, 29vh); }
+        37% { transform: translate(79vw, 21vh); } 50% { transform: translate(83vw, 26vh); } 62% { transform: translate(78vw, 33vh); }
+        75% { transform: translate(72vw, 27vh); } 87% { transform: translate(67vw, 34vh); } 100% { transform: translate(64vw, 30vh); }
+      }
+      .bouquet { transform-origin: 200px 70px; animation: bouquet 1.7s ease-in-out infinite alternate; }
+      @keyframes bouquet { from { transform: rotate(-4deg); } to { transform: rotate(3deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .mote, .petal, .fly, .bob, .tail, .bouquet, .lines span.prompt.on { animation: none !important; }
+        .mote, .petal, .fly { display: none; }
+        .wheel, .crank, .thigh, .shin { animation-duration: 2.2s; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loader" aria-label="Loading">
+      <canvas id="wash"></canvas>
+      <script>
+        // Watercolour wash, painted small and stretched (the soft upscale is the look). Runs before the bundle loads.
+        (function () {
+          var c = document.getElementById("wash");
+          function paint() {
+            var W0 = 384, w = 640, h = Math.max(250, Math.round((w * innerHeight) / innerWidth));
+            c.width = w; c.height = h;
+            var g = c.getContext("2d", { willReadFrequently: true }), s = 11;
+            g.save(); g.scale(w / W0, w / W0); var H0 = h * W0 / w; var rh = h; h = H0; w = W0;
+            var rnd = function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+            var gr = g.createLinearGradient(0, 0, 0, h);
+            gr.addColorStop(0, "#b7d9d8"); gr.addColorStop(0.3, "#d8e8dd"); gr.addColorStop(0.55, "#f3ecd9");
+            gr.addColorStop(1, "#efe1c3");
+            g.fillStyle = gr; g.fillRect(0, 0, w, h);
+            // Pigment blotches: stronger toward the rim, like drying watercolour.
+            function blot(x, y, r, col, a) {
+              var q = g.createRadialGradient(x, y, 0, x, y, r);
+              q.addColorStop(0, "rgba(" + col + "," + a * 0.5 + ")"); q.addColorStop(0.82, "rgba(" + col + "," + a + ")");
+              q.addColorStop(1, "rgba(" + col + ",0)");
+              g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+            }
+            for (var i = 0; i < 22; i++) blot(rnd() * w, rnd() * h * 0.42, 18 + rnd() * 50, rnd() < 0.5 ? "110,170,182" : "150,196,196", 0.05 + rnd() * 0.07);
+            for (var j = 0; j < 18; j++) blot(rnd() * w, h * (0.5 + rnd() * 0.5), 20 + rnd() * 55, rnd() < 0.6 ? "226,196,146" : "240,222,190", 0.05 + rnd() * 0.08);
+            // Two soft summer cumulus.
+            function cloud(cx, cy, sc) {
+              // Cauliflower lobes piled on a flat base (clipped), lit from the upper right.
+              g.save(); g.beginPath(); g.rect(cx - 80 * sc, cy - 80 * sc, 160 * sc, 80 * sc + 1.5 * sc); g.clip();
+              var lobes = [[-30, 0, 11], [-18, -6, 14], [-4, -13, 17], [12, -9, 15], [25, -2, 12], [-9, -24, 11], [6, -25, 10], [34, 1, 8], [-40, 2, 7]];
+              for (var k = 0; k < lobes.length; k++) {
+                var x = cx + lobes[k][0] * sc, y = cy + lobes[k][1] * sc, r = lobes[k][2] * sc * (0.92 + rnd() * 0.16);
+                var q = g.createRadialGradient(x + r * 0.3, y - r * 0.4, 0, x, y, r);
+                q.addColorStop(0, "rgba(255,253,247,0.9)"); q.addColorStop(0.6, "rgba(246,246,242,0.72)");
+                q.addColorStop(0.86, "rgba(214,220,232,0.35)"); q.addColorStop(1, "rgba(214,220,232,0)");
+                g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+              }
+              g.restore();
+              // Cool lavender underside, a soft flattened ellipse (no hard edge).
+              g.save(); g.translate(cx, cy + 3 * sc); g.scale(1, 0.22);
+              var b = g.createRadialGradient(0, 0, 0, 0, 0, 36 * sc);
+              b.addColorStop(0, "rgba(170,180,208,0.3)"); b.addColorStop(1, "rgba(170,180,208,0)");
+              g.fillStyle = b; g.beginPath(); g.arc(0, 0, 36 * sc, 0, 7); g.fill(); g.restore();
+            }
+            cloud(w * 0.16, h * 0.24, 1.35); cloud(w * 0.8, h * 0.15, 0.95);
+            // A far blue ridge and a paddy line, very pale, behind the road.
+            var rg = g.createLinearGradient(0, h * 0.5, 0, h * 0.7);
+            rg.addColorStop(0, "rgba(128,158,178,0.2)"); rg.addColorStop(0.55, "rgba(128,158,178,0.12)"); rg.addColorStop(1, "rgba(128,158,178,0)");
+            g.fillStyle = rg; g.beginPath(); g.moveTo(0, h * 0.7);
+            for (var x = 0; x <= w; x += 6) g.lineTo(x, h * 0.6 - 8 - 9 * Math.sin(x * 0.021 + 1) - 5 * Math.sin(x * 0.057 + 2));
+            g.lineTo(w, h * 0.7); g.fill();
+            var p = g.createLinearGradient(0, h * 0.6, 0, h * 0.72);
+            p.addColorStop(0, "rgba(150,180,120,0)"); p.addColorStop(0.5, "rgba(150,180,120,0.1)"); p.addColorStop(1, "rgba(150,180,120,0)");
+            g.fillStyle = p; g.fillRect(0, h * 0.6, w, h * 0.12);
+            // A pale telephone pole with sagging wires, far right.
+            g.strokeStyle = "rgba(96,112,128,0.26)"; g.lineCap = "round";
+            var px = w * 0.875, pt = h * 0.2, pb = h * 0.66;
+            g.lineWidth = 1.6; g.beginPath(); g.moveTo(px, pt); g.lineTo(px + 1, pb); g.stroke();
+            g.lineWidth = 1.1; g.beginPath(); g.moveTo(px - 9, pt + 6); g.lineTo(px + 9, pt + 5); g.moveTo(px - 6, pt + 12); g.lineTo(px + 7, pt + 11.5); g.stroke();
+            g.lineWidth = 0.55; g.strokeStyle = "rgba(90,104,120,0.3)";
+            for (var wi = 0; wi < 3; wi++) {
+              var y0 = pt + 6 + wi * 3;
+              g.beginPath(); g.moveTo(px - 8 + wi * 7, y0); g.quadraticCurveTo(px * 0.55, y0 + 26 + wi * 4, -10, y0 - 14 + wi * 6); g.stroke();
+              g.beginPath(); g.moveTo(px - 8 + wi * 7, y0); g.quadraticCurveTo(px + 30, y0 + 8, w + 10, y0 + 2 + wi * 2); g.stroke();
+            }
+            // Summer grass washes in the bottom corners.
+            for (var gi = 0; gi < 26; gi++) {
+              var side = gi % 2 ? 1 : 0, gx = side ? w - rnd() * w * 0.28 : rnd() * w * 0.28, gy = h - rnd() * h * 0.12;
+              blot(gx, gy + 8, 16 + rnd() * 26, rnd() < 0.5 ? "120,160,90" : "150,180,110", 0.07 + rnd() * 0.06);
+            }
+            g.lineWidth = 0.8;
+            for (var bi = 0; bi < 140; bi++) {
+              var sd = bi % 2, edge = Math.pow(rnd(), 1.6), bx = sd ? w - edge * w * 0.3 : edge * w * 0.3;
+              var bh = (1 - edge) * (14 + rnd() * 22), by = h + 2, lean = (sd ? -1 : 1) * (2 + rnd() * 6);
+              g.strokeStyle = "rgba(" + (rnd() < 0.5 ? "72,110,64" : "98,138,76") + "," + (0.18 + rnd() * 0.2) + ")";
+              g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + lean * 0.3, by - bh * 0.6, bx + lean, by - bh); g.stroke();
+            }
+            var v = g.createRadialGradient(w / 2, h * 0.52, h * 0.35, w / 2, h * 0.52, w * 0.62);
+            v.addColorStop(0, "rgba(120,88,50,0)"); v.addColorStop(1, "rgba(120,88,50,0.2)");
+            g.fillStyle = v; g.fillRect(0, 0, w, h);
+            g.restore(); w = c.width; h = rh;
+            // Dither: breaks up 8-bit gradient steps once the canvas is stretched.
+            var id = g.getImageData(0, 0, w, h), d = id.data;
+            for (var di = 0; di < d.length; di += 4) { var nz = (rnd() - 0.5) * 3.2; d[di] += nz; d[di + 1] += nz; d[di + 2] += nz; }
+            g.putImageData(id, 0, 0);
+            var el = document.getElementById("loader");
+            el.style.setProperty("--s", String(Math.max(0.6, Math.min(1.15, innerHeight / 950, innerWidth / 1680))));
+          }
+          paint();
+          window.__paintWash = paint;
+        })();
+      </script>
+      <div id="grain"></div>
+      <div class="mote" style="left:31%;top:58%;width:6px;height:6px;--d:13s;--dl:-2s;--x1:14px;--x2:-6px"></div>
+      <div class="mote" style="left:44%;top:72%;width:4px;height:4px;--d:11s;--dl:-7s;--x1:-10px;--x2:8px"></div>
+      <div class="mote" style="left:62%;top:64%;width:7px;height:7px;--d:15s;--dl:-4s;--x1:9px;--x2:22px"></div>
+      <div class="mote" style="left:70%;top:78%;width:5px;height:5px;--d:12s;--dl:-9s;--x1:-14px;--x2:-4px"></div>
+      <div class="mote" style="left:23%;top:80%;width:5px;height:5px;--d:14s;--dl:-11s;--x1:6px;--x2:18px"></div>
+      <div class="mote" style="left:55%;top:86%;width:3px;height:3px;--d:10s;--dl:-5s;--x1:-8px;--x2:-16px"></div>
+      <div class="petal" style="left:18%;--d:19s;--dl:-3s;--x:22vw"></div>
+      <div class="petal" style="left:58%;--d:23s;--dl:-14s;--x:18vw"></div>
+      <div class="fly"><i></i><i></i></div>
+
+      <div id="stage">
+        <div class="title"><h1>Summer Cycle Rally</h1><div class="seal">走</div></div>
+        <p class="sub"><span class="jp">夏の道</span><span class="rule"></span><span class="en">a summer road</span></p>
+        <div class="scene">
+          <div class="guide"></div>
+          <div class="clip"><div>
+            <svg viewBox="0 0 760 30" preserveAspectRatio="none">
+              <path d="M2 24 C60 21 120 23.5 190 22 S320 21 400 22.6 S560 21.2 640 22.4 S730 21.5 758 23 L758 27 C700 28.4 610 26.6 520 27.6 S340 26.4 250 27.4 S90 26 2 27.6 Z" fill="#8c7b67" opacity="0.82" />
+              <path d="M8 24.6 C120 23.6 260 24.4 380 23.8 S620 24.6 752 24 L752 25 C620 25.6 380 24.8 8 25.6 Z" fill="#b6a58c" opacity="0.7" />
+              <g stroke="#5f7a45" stroke-width="1.1" fill="none" stroke-linecap="round" opacity="0.8">
+                <path d="M40 22 l-2 -7 M43 22 l1 -8 M46 22 l3 -6" /><path d="M150 21.5 l-1 -6 M153 21.5 l2 -8" />
+                <path d="M262 22 l-3 -6 M265 22 l0 -8 M268 22 l3 -5" /><path d="M371 22 l-1 -7 M374 22 l2 -6" />
+                <path d="M470 22 l-2 -8 M473 22 l1 -6 M476 22 l3 -7" /><path d="M585 22 l-1 -6 M588 22 l2 -8" />
+                <path d="M690 22 l-2 -7 M693 22 l1 -8 M697 22 l3 -5" />
+              </g>
+              <g opacity="0.85"><circle cx="152" cy="14" r="1.8" fill="#f0e6f2" /><circle cx="475" cy="13.5" r="1.8" fill="#b9a7d8" /><circle cx="692" cy="14" r="1.8" fill="#f3d36a" /></g>
+            </svg>
+          </div></div>
+          <div class="rider">
+            <div class="shadow"></div>
+            <div class="bob">
+              <svg class="loader-car" viewBox="0 0 240 170" aria-hidden="true">
+                <path d="M18 112 C16 96 24 88 40 85 L74 82 L96 52 C100 46 108 43 118 43 L156 43 C166 43 174 47 180 54 L200 82 L216 87 C228 90 232 98 231 110 L229 120 C228 126 224 129 218 129 L30 129 C22 129 18 125 18 118 Z" fill="#eadfc6" stroke="#3a2a22" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M20 118 L230 118 L229 123 C228 127 224 129 218 129 L30 129 C24 129 20 126 20 122 Z" fill="#d8c9a8" stroke="#3a2a22" stroke-width="1.4"/>
+                <path d="M100 58 C104 52 110 49 118 49 L150 49 C159 49 165 52 170 58 L186 80 L98 80 Z" fill="#7c9ba0" stroke="#3a2a22" stroke-width="1.8"/>
+                <path d="M120 49 L120 80 M146 49 L146 80" stroke="#3a2a22" stroke-width="1.1" opacity="0.55"/>
+                <path d="M36 92 L206 92 L210 101 L34 101 Z" fill="#2f6f8f"/>
+                <path d="M34 101 L210 101 L211 105 L34 105 Z" fill="#c8402f"/>
+                <path d="M34 116 A26 26 0 0 1 86 116" fill="none" stroke="#26282b" stroke-width="5"/>
+                <path d="M162 116 A26 26 0 0 1 214 116" fill="none" stroke="#26282b" stroke-width="5"/>
+                <rect x="22" y="88" width="14" height="9" rx="3" fill="#ffe6a8" stroke="#3a2a22" stroke-width="1.2"/>
+                <rect x="206" y="88" width="16" height="8" rx="3" fill="#c8402f" stroke="#3a2a22" stroke-width="1.2"/>
+                <rect x="116" y="36" width="30" height="8" rx="3" fill="#26282b"/>
+                <circle cx="122" cy="40" r="3.4" fill="#ffe6a8" stroke="#3a2a22" stroke-width="0.8"/>
+                <circle cx="132" cy="40" r="3.4" fill="#ffe6a8" stroke="#3a2a22" stroke-width="0.8"/>
+                <circle cx="142" cy="40" r="3.4" fill="#ffe6a8" stroke="#3a2a22" stroke-width="0.8"/>
+                <path d="M196 78 L222 74 L224 79 L200 83 Z" fill="#26282b" stroke="#3a2a22" stroke-width="1"/>
+                <g class="cwheel">
+                  <circle cx="58" cy="128" r="24" fill="#26282b" stroke="#1a1c1e" stroke-width="2"/>
+                  <circle cx="58" cy="128" r="13" fill="#d9d4c6" stroke="#3a2a22" stroke-width="1.4"/>
+                  <g stroke="#8d8778" stroke-width="2.4"><path d="M58 116 L58 140 M46 128 L70 128 M50 120 L66 136 M50 136 L66 120"/></g>
+                  <circle cx="58" cy="128" r="4" fill="#3a2a22"/>
+                </g>
+                <g class="cwheel r">
+                  <circle cx="188" cy="128" r="24" fill="#26282b" stroke="#1a1c1e" stroke-width="2"/>
+                  <circle cx="188" cy="128" r="13" fill="#d9d4c6" stroke="#3a2a22" stroke-width="1.4"/>
+                  <g stroke="#8d8778" stroke-width="2.4"><path d="M188 116 L188 140 M176 128 L200 128 M180 120 L196 136 M180 136 L196 120"/></g>
+                  <circle cx="188" cy="128" r="4" fill="#3a2a22"/>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+        <div class="lines"><span class="on">unrolling the paper…</span><span></span></div>
+        <div class="hint"></div>
+      </div>
+    </div>
+    <div id="fade"></div>
+    <div id="race">
+      <div class="row"><span class="lab">LAP</span><b id="lap">1</b><span id="laptime">0:00.00</span></div>
+      <div id="best">best —</div>
+      <div id="next">press W to start</div>
+      <div id="trail"></div>
+    </div>
+    <div id="mapwrap"><canvas id="map" width="150" height="150"></canvas></div>
+    <div id="dash">
+      <div class="speed"><b id="spd">0</b><span>KM/H</span></div>
+      <div class="side">
+        <div class="gear-row"><span id="surf">asphalt</span><b id="gear">1</b></div>
+        <div class="bar"><i id="rpm-fill"></i></div>
+        <div class="bar"><i id="nitro-fill"></i></div>
+        <div class="lbl">NITRO</div>
+        <div class="bar dent"><i id="damage-fill"></i></div>
+        <div class="lbl">DENT</div>
+      </div>
+    </div>
+    <div id="msg"></div>
+    <div id="touch">
+      <button id="t-left" aria-label="steer left">◀</button>
+      <button id="t-right" aria-label="steer right">▶</button>
+      <button id="t-gas" aria-label="throttle">GAS</button>
+      <button id="t-brake" aria-label="brake">BRAKE</button>
+      <button id="t-hand" aria-label="handbrake">HB</button>
+      <button id="t-nitro" aria-label="nitro">NOS</button>
+    </div>
+    <script type="module" src="/src/game.ts"></script>
+  </body>
+</html>
