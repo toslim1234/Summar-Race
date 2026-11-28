@@ -3,22 +3,20 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  ANDROID_HOME: /usr/local/android/sdk
-  ANDROID_SDK_ROOT: /usr/local/android/sdk
-
 jobs:
   apk:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       # 1. Checkout repository
@@ -49,29 +47,29 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 6. Setup Android SDK
-      - name: Setup Android SDK
+      # 6. Check preinstalled Android SDK
+      - name: Check Android SDK
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -path '*/bin/sdkmanager' \
-            2>/dev/null | sort | tail -n 1)"
+          echo "Checking Android SDK..."
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::Android sdkmanager not found"
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "::error::ANDROID_HOME is not configured"
             exit 1
           fi
 
-          echo "Using $SDKMANAGER"
+          echo "ANDROID_HOME=$ANDROID_HOME"
 
-          export PATH="$(dirname "$SDKMANAGER"):$PATH"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK directory not found"
+            exit 1
+          fi
 
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          echo "Android SDK directory found"
 
-          sdkmanager "platforms;android-36"
-          sdkmanager "build-tools;36.0.0" || true
+          ls "$ANDROID_HOME"
 
       # 7. Build web application
       - name: Build Web Application
@@ -81,70 +79,73 @@ jobs:
       - name: Verify Web Build
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
-          if [ ! -f dist/index.html ]; then
-            echo "::error::dist/index.html not found"
-            exit 1
-          fi
+          test -f dist/index.html
 
           echo "Web build successful"
 
-      # 9. Sync Capacitor Android
+      # 9. Capacitor sync
       - name: Capacitor Sync
         run: pnpm exec cap sync android
 
-      # 10. Setup Gradle
+      # 10. Verify Android project
+      - name: Verify Android Project
+        shell: bash
+        run: |
+          set -e
+
+          test -f android/gradlew
+          test -f android/settings.gradle || \
+            test -f android/settings.gradle.kts
+
+          echo "Android project ready"
+
+      # 11. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 11. FIX GRADLE PERMISSION
+      # 12. Fix Gradle permission
       - name: Fix Gradle Wrapper Permission
-        shell: bash
         working-directory: android
+        shell: bash
         run: |
-          set -euo pipefail
-
-          if [ ! -f gradlew ]; then
-            echo "::error::gradlew not found"
-            exit 1
-          fi
+          set -e
 
           chmod +x gradlew
 
-          echo "Gradle wrapper permission fixed"
-
+          echo "Gradle permission fixed"
           ls -l gradlew
 
-      # 12. Build Debug APK
+      # 13. Build Android APK
       - name: Build Debug APK
-        shell: bash
         working-directory: android
+        shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
           ./gradlew assembleDebug \
             --no-daemon \
             --stacktrace
 
-      # 13. Verify APK
+      # 14. Verify APK
       - name: Verify APK
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "::error::APK was not generated"
+            echo "::error::APK file not found"
             exit 1
           fi
 
-          echo "APK successfully generated:"
+          echo "APK generated successfully!"
           ls -lh "$APK"
 
-      # 14. Upload APK
-      - name: Upload APK Artifact
+      # 15. Upload APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: summer-cycle-rally-debug
