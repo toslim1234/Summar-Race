@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      # 1. Checkout repository
+      # 1. Checkout
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -29,7 +29,7 @@ jobs:
         with:
           version: 10.18.3
 
-      # 3. Setup Node.js
+      # 3. Setup Node
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -37,7 +37,7 @@ jobs:
           cache: pnpm
 
       # 4. Install dependencies
-      - name: Install dependencies
+      - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
       # 5. Setup Java
@@ -47,42 +47,35 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 6. Check preinstalled Android SDK
+      # 6. Check Android SDK
       - name: Check Android SDK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           echo "Checking Android SDK..."
 
           if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "::error::ANDROID_HOME is not configured"
+            echo "::error::ANDROID_HOME not found"
+            exit 1
+          fi
+
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK directory missing"
             exit 1
           fi
 
           echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "Android SDK found"
 
-          if [ ! -d "$ANDROID_HOME" ]; then
-            echo "::error::Android SDK directory not found"
-            exit 1
-          fi
-
-          echo "Android SDK directory found"
-
-          ls "$ANDROID_HOME"
-
-      # 7. Build web application
+      # 7. Build web app
       - name: Build Web Application
         run: pnpm run build
 
       # 8. Verify web build
       - name: Verify Web Build
-        shell: bash
         run: |
-          set -e
-
           test -f dist/index.html
-
           echo "Web build successful"
 
       # 9. Capacitor sync
@@ -91,57 +84,53 @@ jobs:
 
       # 10. Verify Android project
       - name: Verify Android Project
-        shell: bash
         run: |
-          set -e
-
           test -f android/gradlew
-          test -f android/settings.gradle || \
-            test -f android/settings.gradle.kts
-
+          test -d android/app
           echo "Android project ready"
 
       # 11. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 12. Fix Gradle permission
-      - name: Fix Gradle Wrapper Permission
+      # 12. Fix wrapper permission
+      - name: Fix Gradle Permission
         working-directory: android
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           chmod +x gradlew
-
-          echo "Gradle permission fixed"
           ls -l gradlew
 
-      # 13. Build Android APK
+      # 13. Build APK with detailed logs
       - name: Build Debug APK
+        id: gradle_build
         working-directory: android
         shell: bash
         run: |
-          set -e
+          set -o pipefail
 
           ./gradlew assembleDebug \
             --no-daemon \
-            --stacktrace
+            --stacktrace \
+            --info \
+            --console=plain \
+            2>&1 | tee ../gradle-build.log
 
       # 14. Verify APK
       - name: Verify APK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "::error::APK file not found"
+            echo "::error::APK was not generated"
             exit 1
           fi
 
-          echo "APK generated successfully!"
+          echo "APK successfully generated"
           ls -lh "$APK"
 
       # 15. Upload APK
@@ -152,3 +141,13 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # 16. Upload Gradle error log
+      - name: Upload Gradle Diagnostic Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-diagnostic-log
+          path: gradle-build.log
+          if-no-files-found: ignore
+          retention-days: 7
