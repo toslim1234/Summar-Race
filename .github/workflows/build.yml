@@ -6,9 +6,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,7 +26,7 @@ jobs:
         with:
           version: 10.18.3
 
-      - name: Node
+      - name: Node 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -33,21 +41,49 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: SDK platform 36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      # Do not use android-actions/setup-android: it still runs `sdkmanager tools`,
+      # a package that no longer exists and fails the job. ubuntu-latest already
+      # ships the SDK — find its cmdline-tools and drive sdkmanager directly.
+      - name: Android SDK platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' 2>/dev/null | sort | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          export PATH="$(dirname "$SDKMANAGER"):$PATH"
+          echo "Using $SDKMANAGER"
+          yes | sdkmanager --licenses > /dev/null || true
+          # Platform is required; build-tools is best-effort because AGP can fetch
+          # its own if the exact revision is not present on the runner image.
+          sdkmanager "platforms;android-36"
+          sdkmanager "build-tools;36.0.0" || true
 
       - name: Web build (TypeScript + Vite)
         run: pnpm run build
 
+      - name: Check web bundle
+        shell: bash
+        run: test -f dist/index.html && echo "dist/index.html ready"
+
       - name: Capacitor sync
         run: pnpm exec cap sync android
+
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Gradle assembleDebug
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK" || { echo "::error::APK not produced"; exit 1; }
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -56,6 +92,6 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      # For a signed release, add a keystore as the secret KEYSTORE_BASE64 plus
-      # KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD, then run assembleRelease
-      # with signingConfigs in android/app/build.gradle and upload the AAB instead.
+      # For a signed release, store a base64 keystore plus KEYSTORE_PASSWORD,
+      # KEY_ALIAS and KEY_PASSWORD in repository secrets, add a signingConfigs
+      # block to android/app/build.gradle and switch to assembleRelease/AAB.
