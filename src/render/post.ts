@@ -23,6 +23,7 @@ export class Post {
   readonly bloom: UnrealBloomPass;
   prof: Profiler | null = null;
   private wrapped = false;
+  private smaaAllowed: boolean;
   sceneCalls = 0;
   sceneTris = 0;
 
@@ -35,15 +36,35 @@ export class Post {
     if (this.mrt.samples === n) return;
     this.mrt.samples = n;
     this.mrt.dispose();
-    this.smaa.enabled = n === 0;
+    this.smaa.enabled = n === 0 && this.smaaAllowed;
   }
 
-  constructor(private renderer: THREE.WebGLRenderer, w: number, h: number, opts: { kuwahara: boolean; msaa?: number }) {
+  /** Switch the full-screen passes off at runtime (the mobile governor does this). */
+  setEffects(o: { bloom?: boolean; smaa?: boolean; sharpen?: boolean }): void {
+    if (o.bloom !== undefined) this.bloom.enabled = o.bloom;
+    if (o.smaa !== undefined) {
+      this.smaaAllowed = o.smaa;
+      this.smaa.enabled = o.smaa && this.msaa === 0;
+    }
+    if (o.sharpen !== undefined) this.sharpen.enabled = o.sharpen;
+  }
+
+  /** Keep the composer's internal pixel ratio in sync when the render scale changes. */
+  setPixelRatio(pr: number): void {
+    (this.composer as unknown as { _pixelRatio: number })._pixelRatio = pr;
+  }
+
+  constructor(
+    private renderer: THREE.WebGLRenderer,
+    w: number,
+    h: number,
+    opts: { kuwahara: boolean; msaa?: number; bloom?: boolean; smaa?: boolean; sharpen?: boolean; hdr?: THREE.TextureDataType },
+  ) {
     const pr = renderer.getPixelRatio();
     const W = Math.floor(w * pr), H = Math.floor(h * pr);
     this.mrt = new THREE.WebGLRenderTarget(W, H, {
       count: 2,
-      type: THREE.HalfFloatType,
+      type: opts.hdr ?? THREE.HalfFloatType,
       depthTexture: new THREE.DepthTexture(W, H, THREE.UnsignedIntType),
       // MSAA on the scene pass: thin blades, wires and lattice resolve without sub-pixel crawl.
       samples: opts.msaa ?? 4,
@@ -149,6 +170,7 @@ export class Post {
     this.composer.addPass(this.ink);
 
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.28, 0.5, 1.0);
+    this.bloom.enabled = opts.bloom ?? true;
     this.composer.addPass(this.bloom);
 
     this.grade = new ShaderPass({
@@ -193,7 +215,8 @@ export class Post {
     // SMAA keeps thin lines (wires, lattice, blades) crisp where FXAA smeared them.
     this.smaa = new SMAAPass();
     // With MSAA on the scene pass, SMAA only re-softens already resolved edges.
-    this.smaa.enabled = !(opts.msaa ?? 4);
+    this.smaaAllowed = opts.smaa ?? !(opts.msaa ?? 4);
+    this.smaa.enabled = this.smaaAllowed;
     this.composer.addPass(this.smaa);
     // Mild contrast-adaptive sharpening (AMD CAS style): recovers texture after AA without halos.
     this.sharpen = new ShaderPass({
@@ -216,11 +239,13 @@ export class Post {
           gl_FragColor = vec4(clamp(o, 0.0, 1.0), 1.0);
         }`,
     });
+    this.sharpen.enabled = opts.sharpen ?? true;
     this.composer.addPass(this.sharpen);
   }
 
   /** Compile the SMAA programs up front, so a later step down to SMAA doesn't hitch mid-ride. */
   warmSmaa(): void {
+    if (!this.smaaAllowed) return;
     const was = this.smaa.enabled;
     this.smaa.enabled = true;
     this.composer.render();

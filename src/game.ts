@@ -24,16 +24,21 @@ import { signAtlas } from "./render/signAtlas";
 import { TimeOfDay, type Preset } from "./world/timeofday";
 import { Profiler } from "./render/profiler";
 import { specializeUber } from "./render/materials";
+import { Capacitor } from "@capacitor/core";
+import { Q, configureQuality } from "./render/quality";
 
 const params = new URLSearchParams(location.search);
 const AUTOPLAY = params.has("autoplay") && params.get("autoplay") !== "0";
-const KUWA = params.get("kuwahara") !== "0";
 const SKIP_INTRO = params.has("skipintro") && params.get("skipintro") !== "0";
 const NO_HUD = params.has("nohud") || AUTOPLAY;
-const TOUCH = params.has("touch") || matchMedia("(pointer: coarse)").matches;
+const TOUCH = params.has("touch") || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
 // Native/mobile builds default to the light path; ?quality=high forces the desktop look.
-const LOW = (params.get("quality") ?? (TOUCH ? "low" : "high")) === "low";
-const W_BOOT = 0.03, W_SKY = 0.04, W_PROTOS = 0.05, W_CHUNKS = 0.06, W_CAR = 0.01, W_COMPILE = 0.15, W_DRAW = 0.6, W_WARM = 0.06;
+const QUALITY_PARAM = params.get("quality");
+const NATIVE = Capacitor.isNativePlatform();
+const LOW = QUALITY_PARAM ? QUALITY_PARAM === "low" : (NATIVE || TOUCH);
+configureQuality(LOW, TOUCH, params);
+const FAST_BOOT = Q.low || AUTOPLAY;
+const W_BOOT =  0.03, W_SKY = 0.04, W_PROTOS = 0.05, W_CHUNKS = 0.06, W_CAR = 0.01, W_COMPILE = 0.15, W_DRAW = 0.6, W_WARM = 0.06;
 
 if (!document.createElement("canvas").getContext("webgl2")) {
   fatal("This browser can't draw the rally", "Summer Cycle Rally needs WebGL 2. Try an up-to-date Chrome, Edge, Firefox or Safari, and check that hardware acceleration is turned on.");
@@ -53,23 +58,36 @@ renderer.domElement.addEventListener("webglcontextlost", (e) => {
 renderer.domElement.addEventListener("webglcontextrestored", () => location.reload());
 // The car is faster than the bike, so a frame can cover more ground: cap the pixel ratio a touch
 // lower and let the adaptive MSAA step down on phones.
-renderer.setPixelRatio(LOW ? 1 : Math.min(devicePixelRatio, TOUCH ? 1.35 : 1.5));
+renderer.setPixelRatio(Q.dpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.autoClear = true;
 renderer.info.autoReset = false;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Very old mobile GPUs cannot render to half-float colour targets. Fall back to 8-bit rather
+// than leaving an incomplete framebuffer (a black screen) on those devices.
+const HDR = renderer.extensions.has("EXT_color_buffer_float") ? THREE.HalfFloatType : THREE.UnsignedByteType;
 document.body.appendChild(renderer.domElement);
+// A long-press on a phone must not open the context menu over the ride.
+addEventListener("contextmenu", (e) => e.preventDefault());
 G.uLeafTex.value = leafAtlas(renderer);
 G.uSignTex.value = signAtlas(renderer);
 
-const loader = new Loader(SKIP_INTRO);
+const loader = new Loader(SKIP_INTRO, FAST_BOOT);
 (window as unknown as { __loader: Loader }).__loader = loader;
 loader.advance(W_BOOT, "trees");
 const bootLog: [string, number][] = [];
 const bootT0 = performance.now();
+// The old loader slept 120 ms after *every* build step. With a dozen chunks and dozens of
+// prototypes that was several seconds of nothing but waiting, worst on the phones we target now.
+// Yield one frame on the fast path; batch several jobs between paints instead.
+const YIELD_MS = FAST_BOOT ? 0 : 24;
 const yieldToPaint = () =>
   new Promise<void>((res) => {
-    const to = setTimeout(res, 120);
+    if (YIELD_MS === 0) {
+      requestAnimationFrame(() => res());
+      return;
+    }
+    const to = setTimeout(res, YIELD_MS);
     requestAnimationFrame(() => setTimeout(() => (clearTimeout(to), res()), 0));
   });
 async function step<T>(label: string, stage: Stage, weight: number, fn: () => T): Promise<T> {
@@ -80,17 +98,40 @@ async function step<T>(label: string, stage: Stage, weight: number, fn: () => T)
   await yieldToPaint();
   return out;
 }
+async function batch(
+  label: string,
+  weight: number,
+  jobs: (() => void)[],
+  perYield: number,
+  stageOf: (i: number) => Stage,
+): Promise<void> {
+  const n = jobs.length;
+  for (let i = 0; i < n; i += perYield) {
+    const end = Math.min(n, i + perYield);
+    const s = performance.now();
+    for (let j = i; j < end; j++) jobs[j]();
+    bootLog.push([`${label}${i}`, Math.round(performance.now() - s)]);
+    loader.advance(((end - i) * weight) / n, stageOf(i));
+    await yieldToPaint();
+  }
+}
 await yieldToPaint();
 
 const scene = new THREE.Scene();
 const protoSteps_ = protoSteps();
-for (let i = 0; i < protoSteps_.length; i++)
-  await step(`proto${i}`, i < protoSteps_.length * 0.55 ? "trees" : "grass", W_PROTOS / protoSteps_.length, protoSteps_[i]);
+await batch("proto", W_PROTOS, protoSteps_, FAST_BOOT ? 8 : 2, (i) =>
+  i < protoSteps_.length * 0.55 ? "trees" : "grass",
+);
 const world = new World(false);
 const CHUNK_STAGES: Stage[] = ["rice", "houses", "poles", "road"];
-for (let k = 0; k < World.CHUNKS; k++)
-  await step(`chunk${k}`, CHUNK_STAGES[Math.floor((k / World.CHUNKS) * CHUNK_STAGES.length)], W_CHUNKS / World.CHUNKS, () => world.addChunk(k));
-if (LOW) world.setTreeFar(75);
+await batch(
+  "chunk",
+  W_CHUNKS,
+  Array.from({ length: World.CHUNKS }, (_, k) => () => world.addChunk(k)),
+  FAST_BOOT ? 4 : 1,
+  (i) => CHUNK_STAGES[Math.floor((i / World.CHUNKS) * CHUNK_STAGES.length)],
+);
+if (Q.low) world.setTreeFar(Q.treeFar);
 if (!params.has("nospec")) world.specialize();
 scene.add(world.root);
 
@@ -101,18 +142,18 @@ scene.add(sky.motes);
 // ---- the car
 const car = await step("car", "rider", W_CAR, () => new CarModel());
 scene.add(car.root);
-const dust = new Dust(LOW ? 90 : 260);
+const dust = new Dust(Q.dust);
 scene.add(dust.mesh);
 const gates = new RaceGates();
 scene.add(gates.group);
 const birds = new Birds();
 scene.add(birds.group);
-const fireflies = new Fireflies(LOW ? 45 : 110);
+const fireflies = new Fireflies(Q.fireflies);
 scene.add(fireflies.mesh);
 
-const shadow = new SunShadow(LOW ? 1024 : 2048, LOW ? 42 : 55);
-const reflection = new PaddyReflection(Math.floor(innerWidth * (LOW ? 0.25 : 0.5)), Math.floor(innerHeight * (LOW ? 0.25 : 0.5)));
-if (LOW) REFL.uReflOn.value = 0;
+const shadow = new SunShadow(Q.shadowSize, Q.shadowSpan);
+const reflection = new PaddyReflection(Math.floor(innerWidth * (Q.reflection ? 0.5 : 0.25)), Math.floor(innerHeight * (Q.reflection ? 0.5 : 0.25)), HDR);
+if (!Q.reflection) REFL.uReflOn.value = 0;
 
 const startParam = params.get("start");
 const phys = new CarPhysics(startParam !== null && Number.isFinite(Number(startParam)) ? Number(startParam) : START_Z);
@@ -123,7 +164,14 @@ if (camParam) cam.setMode(camParam as CarCamMode);
 cam.mouseLook = !AUTOPLAY;
 const race = new Race();
 race.sync(phys);
-const post = new Post(renderer, innerWidth, innerHeight, { kuwahara: KUWA && !LOW, msaa: params.has("msaa") ? Number(params.get("msaa")) : LOW ? 0 : 4 });
+const post = new Post(renderer, innerWidth, innerHeight, {
+  kuwahara: Q.kuwahara,
+  msaa: Q.msaa,
+  bloom: Q.bloom,
+  smaa: Q.smaa,
+  sharpen: Q.sharpen,
+  hdr: HDR,
+});
 const prof = new Profiler(renderer, params.has("prof"));
 post.prof = prof;
 const tod = new TimeOfDay(post, shadow, params);
@@ -173,13 +221,36 @@ const pause = new Pause(canvasEl, {
   lookHint: () => {},
 });
 
-addEventListener("resize", () => {
+// Debounced resize: mobile browsers fire a burst of resize events on rotation and on the
+// URL bar sliding away, and every one of them would reallocate the post-processing targets.
+let resizeTimer = 0;
+const applySize = () => {
+  renderer.setPixelRatio(renderer.getPixelRatio());
   renderer.setSize(innerWidth, innerHeight);
-  cam.cam.aspect = innerWidth / innerHeight;
+  cam.cam.aspect = innerWidth / Math.max(1, innerHeight);
   cam.cam.updateProjectionMatrix();
+  post.setPixelRatio(renderer.getPixelRatio());
   post.setSize(innerWidth, innerHeight);
-  reflection.setSize(Math.floor(innerWidth * (LOW ? 0.25 : 0.5)), Math.floor(innerHeight * (LOW ? 0.25 : 0.5)));
+  if (Q.reflection)
+    reflection.setSize(Math.floor(innerWidth * 0.5), Math.floor(innerHeight * 0.5));
   if (pause.paused) post.render(scene, cam.cam, t);
+};
+const onResize = () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(applySize, 80);
+};
+addEventListener("resize", onResize);
+addEventListener("orientationchange", onResize);
+visualViewport?.addEventListener("resize", onResize);
+
+// Touch pause button (the keyboard Esc route does not exist on a phone).
+const pauseBtn = document.getElementById("t-pause");
+pauseBtn?.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (!pause.enabled) return;
+  if (pause.paused) pause.resume(true);
+  else pause.pause();
 });
 
 // ---- adaptive MSAA (steps x4 → x2 → 0 when frames really miss the display's refresh)
@@ -224,6 +295,50 @@ function adaptAA(interval: number): void {
   }
 }
 
+// ---- runtime quality governor (low path only)
+// Resolution is the cheapest lever on a fill-rate-bound phone. If dropping it to the floor still
+// misses the refresh, the remaining full-screen passes go, then the shadow map.
+const GOV = { pr: Q.dpr, acc: 0, n: 0, hold: 0, stage: 0 };
+const GOV_STEPS: { name: string; apply: () => void }[] = [
+  { name: "sharpen", apply: () => post.setEffects({ sharpen: false }) },
+  { name: "smaa", apply: () => post.setEffects({ smaa: false }) },
+  { name: "bloom", apply: () => post.setEffects({ bloom: false }) },
+  { name: "shadow", apply: () => { Q.shadows = false; } },
+  { name: "detail", apply: () => world.setCullScale(0.5) },
+  { name: "near", apply: () => { world.setTreeFar(50); world.setCullScale(0.38); } },
+];
+function setRenderScale(pr: number): void {
+  const next = Math.max(Q.minDpr, Math.min(Q.maxDpr, Math.round(pr * 20) / 20));
+  if (Math.abs(next - renderer.getPixelRatio()) < 0.02) return;
+  renderer.setPixelRatio(next);
+  renderer.setSize(innerWidth, innerHeight);
+  post.setPixelRatio(next);
+  post.setSize(innerWidth, innerHeight);
+  if (Q.reflection) reflection.setSize(Math.floor(innerWidth * 0.5), Math.floor(innerHeight * 0.5));
+  GOV.pr = next;
+}
+function govern(interval: number): void {
+  if (!Q.low || !started || waiting || pause.paused || document.hidden || interval > 250) return;
+  GOV.acc += interval;
+  GOV.n++;
+  GOV.hold -= interval;
+  if (GOV.acc < 2000) return;
+  const avg = GOV.acc / Math.max(1, GOV.n);
+  GOV.acc = 0;
+  GOV.n = 0;
+  if (GOV.hold > 0) return;
+  // ~26 ms is about 38 fps: under that the ride reads as stutter rather than a slower frame.
+  if (avg > 26) {
+    if (GOV.pr > Q.minDpr + 0.02) setRenderScale(GOV.pr - 0.1);
+    else if (GOV.stage < GOV_STEPS.length) GOV_STEPS[GOV.stage++].apply();
+    else return;
+    GOV.hold = 1500;
+  } else if (avg < 15 && GOV.pr < Q.maxDpr - 0.02 && GOV.stage === 0) {
+    setRenderScale(GOV.pr + 0.05);
+    GOV.hold = 2500;
+  }
+}
+
 // ---- precompile + warm draws behind the veil
 {
   let done = 0;
@@ -232,7 +347,11 @@ function adaptAA(interval: number): void {
     done = f;
   }, yieldToPaint);
   const [first, ...rest] = world.root.children;
-  const parts = [...first.children, ...rest, sky.group, sky.motes, car.root, dust.mesh, gates.group, birds.group];
+  // Draw a representative slice, not all ~50 children of every chunk: on a phone that was a
+  // multi-second queue of full-screen renders behind the loader.
+  const parts = FAST_BOOT
+    ? [car.root, gates.group, first, sky.group]
+    : [...first.children, ...rest, sky.group, sky.motes, car.root, dust.mesh, gates.group, birds.group];
   let tp = performance.now();
   await warmDraws(renderer, scene, cam.cam, post, shadow, parts, (i) => {
     const n = performance.now();
@@ -255,7 +374,7 @@ const actor = new THREE.Vector3();
 let started = false;
 let waiting = false;
 let warm = 0;
-const WARM_FRAMES = 8;
+const WARM_FRAMES = Q.low ? 4 : 8;
 const FADE = 0.45;
 const fadeEl = document.getElementById("fade")!;
 let lastCd = 0;
@@ -264,7 +383,8 @@ const visual: CarVisual = {
   steer: 0, spin: 0, speed: 0, pitch: 0, roll: 0, squat: 0,
   wheels: [0, 0, 0, 0] as [number, number, number, number], brake: 0, reverse: 0, lamp: 0, damage: 0,
 };
-const contact = (x: number, z: number, r: number) => world.contact(x, z, r);
+const contactOut = { pen: 0, nx: 0, nz: 0 };
+const contact = (x: number, z: number, r: number) => world.contact(x, z, r, contactOut);
 
 function frame(now: number): void {
   if (pause.paused) {
@@ -367,10 +487,11 @@ function frame(now: number): void {
   renderer.info.reset();
   const cpuR = performance.now();
   prof.begin("shadow", renderer);
-  shadow.update(renderer, scene, shadowCenter);
+  if (Q.shadows) shadow.update(renderer, scene, shadowCenter);
+  else G.uShadowOn.value = 0;
   prof.end("shadow", renderer);
   prof.begin("reflection", renderer);
-  if (!LOW) {
+  if (Q.reflection) {
     world.reflectLod(true);
     reflection.update(renderer, scene, cam.cam, -0.22);
     world.reflectLod(false);
@@ -394,6 +515,7 @@ function frame(now: number): void {
     fpsT = 0;
   }
   adaptAA(interval);
+  govern(interval);
 
   if (!started) bootLog.push([`warm${warm}`, Math.round(performance.now() - now)]);
   if (warm === WARM_FRAMES && !started) {
@@ -404,15 +526,19 @@ function frame(now: number): void {
     else {
       fadeEl.style.display = "none";
       waiting = true;
-      loader.ready((viaPointer) => {
+      const begin = (viaPointer: boolean) => {
         audio.start();
-        if (viaPointer && FULLSCREEN) void pause.enterFullscreen();
-        if (viaPointer && !AUTOPLAY) lockPointer();
+        if (viaPointer && FULLSCREEN && !NATIVE) void pause.enterFullscreen();
+        if (viaPointer && !AUTOPLAY && !NATIVE) lockPointer();
         waiting = false;
         last = performance.now();
         loader.dissolve();
         requestAnimationFrame(frame);
-      });
+      };
+      loader.ready(begin);
+      // In the APK there is no keyboard and no click-to-start gate: get onto the road at once.
+      // The engine sound unlocks on the first touch through CarInput.onFirst.
+      if (NATIVE && !AUTOPLAY) setTimeout(() => { if (waiting) begin(false); }, 100);
       return;
     }
   }
@@ -453,6 +579,17 @@ window.__car = {
   },
   get aaLog() {
     return AA.log;
+  },
+  get quality() {
+    return {
+      low: Q.low,
+      renderScale: renderer.getPixelRatio(),
+      stage: GOV.stage,
+      shadows: Q.shadows,
+      bloom: post.bloom.enabled,
+      sceneCalls: post.sceneCalls,
+      sceneTris: post.sceneTris,
+    };
   },
   bootLog,
   fpsLog,

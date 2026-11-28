@@ -31,6 +31,9 @@ export class Loader {
   progress = 0;
   private readonly el: HTMLElement | null;
   private readonly spans: HTMLSpanElement[];
+  private readonly fast: boolean;
+  private readonly swapMs: number;
+  private readonly dissolveSec: number;
   private cur = 0;
   private stage: Stage | null = null;
   private lastSwap = 0;
@@ -38,7 +41,10 @@ export class Loader {
   private go: ((viaPointer: boolean) => void) | null = null;
   private readonly reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  constructor(skip: boolean) {
+  constructor(skip: boolean, fast = false) {
+    this.fast = fast;
+    this.swapMs = fast ? 280 : 1100;
+    this.dissolveSec = fast ? 0.4 : DISSOLVE;
     this.el = document.getElementById("loader");
     this.spans = this.el ? [...this.el.querySelectorAll<HTMLSpanElement>(".lines span")] : [];
     if (!this.el) return;
@@ -80,11 +86,19 @@ export class Loader {
     if (!el) return;
     this.detach();
     el.style.pointerEvents = "none";
+    // The wash dissolve runs a million noise samples per pixel pass. On the fast path just fade
+    // the layer out on the compositor — the ride is already moving underneath.
+    if (this.fast) {
+      el.style.transition = "opacity 0.22s ease";
+      el.style.opacity = "0";
+      setTimeout(() => this.remove(), 240);
+      return;
+    }
     el.style.background = "transparent";
     const stage = el.querySelector<HTMLElement>("#stage")!;
     const grain = el.querySelector<HTMLElement>("#grain")!;
     for (const m of el.querySelectorAll<HTMLElement>(".mote,.petal,.fly")) m.style.transition = "opacity 0.5s", (m.style.opacity = "0");
-    stage.style.transition = "opacity 0.5s ease, transform 0.9s ease";
+    stage.style.transition = this.fast ? "opacity 0.25s ease, transform 0.3s ease" : "opacity 0.5s ease, transform 0.9s ease";
     stage.style.opacity = "0";
     stage.style.transform = "translateY(-10px)";
     const cv = el.querySelector<HTMLCanvasElement>("#wash")!;
@@ -92,7 +106,7 @@ export class Loader {
     if (this.reduced || !g) {
       el.style.transition = "opacity 0.7s ease";
       el.style.opacity = "0";
-      setTimeout(() => this.remove(), 750);
+      setTimeout(() => this.remove(), this.fast ? 260 : 750);
       return;
     }
     const w = cv.width, h = cv.height;
@@ -109,7 +123,7 @@ export class Loader {
     const t0 = performance.now();
     const src = base.data, dst = out.data;
     const tick = () => {
-      const k = Math.min(1, (performance.now() - t0) / 1000 / DISSOLVE);
+      const k = Math.min(1, (performance.now() - t0) / 1000 / this.dissolveSec);
       const e = k * k * (3 - 2 * k);
       const T = -0.1 + 1.4 * e, band = 0.022;
       for (let i = 0, j = 0; i < field.length; i++, j += 4) {
@@ -146,12 +160,12 @@ export class Loader {
 
   private say(text: string): void {
     // Each line stays up long enough to read, even when build steps race past.
-    if (performance.now() - this.lastSwap < 1100) this.pendingText = text;
+    if (performance.now() - this.lastSwap < this.swapMs) this.pendingText = text;
     else this.show(text);
   }
 
   private flush(): void {
-    if (this.pendingText && performance.now() - this.lastSwap >= 1100) {
+    if (this.pendingText && performance.now() - this.lastSwap >= this.swapMs) {
       const t = this.pendingText;
       this.pendingText = null;
       this.show(t);

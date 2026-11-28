@@ -298,9 +298,28 @@ prints GPU milliseconds per pass alongside the frame rate, which is how contenti
 ## Android APK
 
 The game ships as an installable APK built from the same web code by [Capacitor](https://capacitorjs.com).
-Touch screens automatically switch to the light path (half-resolution or off reflections, a smaller
-shadow map, fewer particles and fireflies, no MSAA or Kuwahara, a shorter tree LOD range); force it
-with `?quality=low`, or force the desktop look with `?quality=high`.
+Touch screens automatically switch to the light path; force it with `?quality=low`, or force the
+desktop look with `?quality=high`.
+
+The light path is tuned for low-end phones: a 0.9× render scale (down to a floor of 0.55×), a 512 px
+shadow map, no reflection pass, MSAA, Kuwahara, bloom, SMAA or sharpen, 70 m tree LOD, and shorter
+vegetation cull distances. Decorative instances are thinned by ~40%, butterflies / flower spikes /
+hydrangea heads are dropped, and each tree kind collapses to one instanced draw instead of two or
+three variants, cutting both vertices and draw calls. Colliders are skipped by chunk before the six
+physics probes run, so the 1 km loop does not get scanned every fixed step.
+
+A runtime governor watches frame times while driving. When frames miss, it lowers the render scale,
+then switches off the remaining full-screen passes and lastly the shadow map; if it is still slow it
+shortens the tree LOD and cull distances again. It steps the scale back up when there is headroom.
+Useful overrides: `?dpr=`, `?mindpr=`, `?veg=`, `?trees=`, `?cull=`, `?treefar=`, `?shadow=`,
+`?shadows=0`, `?msaa=`, `?bloom=1`, `?smaa=1`, `?sharpen=1`, `?reflection=1`.
+
+Boot was also trimmed: the loader used to sleep 120 ms after each of 41 prototypes, 12 chunks and
+~55 warm-up draws — about 13 seconds of pure waiting. The fast path yields one frame at a time,
+batches four to eight build steps between paints and warms only four representative draws, cutting
+that artificial wait to a few hundred milliseconds. The APK skips the click-to-start gate entirely
+(engine audio unlocks on the first touch) and renders edge-to-edge behind the Android system bars
+and notches.
 
 ```
 pnpm install
@@ -311,8 +330,8 @@ cd android && ./gradlew assembleDebug
 
 The APK lands at `android/app/build/outputs/apk/debug/app-debug.apk`. Pushing to `main` runs
 `.github/workflows/build.yml`, which installs Node 22, Java 17 and SDK platform 36, builds the web
-bundle, syncs Capacitor and uploads the APK as a CI artifact. A signed release needs a keystore in
-repository secrets; see the comment at the end of the workflow.
+bundle, syncs Capacitor and uploads the APK as a CI artifact. A signed release additionally needs a
+keystore stored as repository secrets.
 
 ## Limitations
 

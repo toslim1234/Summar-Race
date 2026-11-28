@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f2c028'/%3E%3C/svg%3E" />
     <title>Summer Cycle Rally — an open-world countryside drive</title>
     <meta name="description" content="A Ghibli- and Shinkai-style open-world rally drive through the Japanese countryside: a hand-built coupé, dirt trails, jumps and lap racing at four times of day, with every mesh, texture and sound generated in code. Plays in your browser." />
@@ -23,8 +23,13 @@
     <meta name="twitter:image" content="https://starknightt.github.io/summer-cycle/og.jpg" />
     <meta name="twitter:image:alt" content="A rally coupé on a dirt trail past flooded rice paddies at sunset, under the title Summer Cycle Rally" />
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #f4ecd8; }
-      canvas { display: block; }
+      html, body {
+        margin: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #f4ecd8;
+        touch-action: none; overscroll-behavior: none;
+        -webkit-user-select: none; user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; }
       #fade {
         position: fixed; inset: 0; background: #f6efdc; pointer-events: none; z-index: 12;
       }
@@ -103,24 +108,46 @@
       #touch { display: none; position: fixed; inset: 0; z-index: 8; pointer-events: none; }
       body.touch #touch { display: block; }
       #touch button {
+        --tb: clamp(66px, 13vmin, 94px);
         pointer-events: auto; touch-action: none; position: absolute; margin: 0;
-        border: 1px solid rgba(255, 248, 232, 0.4); background: rgba(24, 30, 34, 0.3);
-        color: #fff8e8; border-radius: 50%; width: 76px; height: 76px;
-        font: 600 11px/1 "Georgia", "Times New Roman", serif; letter-spacing: 0.08em;
-        backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+        border: 1px solid rgba(255, 248, 232, 0.42); background: rgba(20, 26, 30, 0.42);
+        color: #fff8e8; border-radius: 50%; width: var(--tb); height: var(--tb);
+        font: 600 clamp(11px, 1.5vmin, 14px)/1 "Georgia", "Times New Roman", serif;
+        letter-spacing: 0.08em; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
         user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
       }
-      #touch button.on { background: rgba(255, 220, 130, 0.38); border-color: rgba(255, 236, 180, 0.8); }
-      #t-left { left: calc(18px + env(safe-area-inset-left)); bottom: calc(108px + env(safe-area-inset-bottom)); }
-      #t-right { left: calc(104px + env(safe-area-inset-left)); bottom: calc(108px + env(safe-area-inset-bottom)); }
-      #t-gas { right: calc(18px + env(safe-area-inset-right)); bottom: calc(104px + env(safe-area-inset-bottom)); width: 88px; height: 88px; }
-      #t-brake { right: calc(114px + env(safe-area-inset-right)); bottom: calc(108px + env(safe-area-inset-bottom)); }
-      #t-hand { right: calc(18px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 64px; height: 64px; }
-      #t-nitro { right: calc(92px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 64px; height: 64px; }
+      #touch button.on { background: rgba(255, 220, 130, 0.55); border-color: rgba(255, 236, 180, 0.9); }
+      #t-left { left: calc(16px + env(safe-area-inset-left)); bottom: calc(92px + env(safe-area-inset-bottom)); }
+      #t-right { left: calc(28px + var(--tb) + env(safe-area-inset-left)); bottom: calc(92px + env(safe-area-inset-bottom)); }
+      #t-gas {
+        right: calc(16px + env(safe-area-inset-right)); bottom: calc(88px + env(safe-area-inset-bottom));
+        width: calc(var(--tb) * 1.18); height: calc(var(--tb) * 1.18);
+      }
+      #t-brake { right: calc(28px + var(--tb) * 1.18 + env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom)); }
+      #t-hand { right: calc(16px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(var(--tb) * 0.82); height: calc(var(--tb) * 0.82); }
+      #t-nitro { right: calc(26px + var(--tb) * 0.82 + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(var(--tb) * 0.82); height: calc(var(--tb) * 0.82); }
+      #t-pause {
+        right: calc(138px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top));
+        width: 44px; height: 44px; font-size: 13px; z-index: 9;
+      }
       body.touch #dash { bottom: calc(206px + env(safe-area-inset-bottom)); right: calc(16px + env(safe-area-inset-right)); }
       body.touch #dash .speed b { font-size: clamp(34px, 4.4vw, 56px); }
       body.touch #mapwrap { width: 110px; height: 110px; }
       body.touch #map { width: 110px; height: 110px; }
+      /* Backdrop blur is very expensive on mobile GPUs and buys almost nothing over a flat tint. */
+      @media (pointer: coarse) {
+        #mapwrap, #pause { backdrop-filter: none; -webkit-backdrop-filter: none; }
+      }
+      @media (orientation: landscape) and (max-height: 520px) {
+        #touch button { --tb: clamp(54px, 11.5vmin, 74px); }
+        body.touch #dash { bottom: calc(170px + env(safe-area-inset-bottom)); }
+        body.touch #dash .speed b { font-size: clamp(30px, 3.6vw, 44px); }
+        body.touch #dash .side { min-width: 112px; }
+        body.touch #mapwrap, body.touch #map { width: 92px; height: 92px; }
+        #race { left: 12px; top: 10px; }
+        #laptime { font-size: clamp(22px, 2.4vw, 30px); }
+        #t-pause { right: calc(118px + env(safe-area-inset-right)); }
+      }
       @media (max-width: 720px) {
         #dash { right: 14px; bottom: 16px; }
         #race { left: 14px; top: 14px; }
@@ -486,6 +513,7 @@
       <button id="t-brake" aria-label="brake">BRAKE</button>
       <button id="t-hand" aria-label="handbrake">HB</button>
       <button id="t-nitro" aria-label="nitro">NOS</button>
+      <button id="t-pause" aria-label="pause">II</button>
     </div>
     <script type="module" src="/src/game.ts"></script>
   </body>

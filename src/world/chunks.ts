@@ -8,6 +8,7 @@ import { bambooGrove, farHouse, fence, house, pole, postBox, scarecrow, school, 
 import { boulder, butterfly, floretCluster, flower, flowerSpike, fringeGrass, grassClump, leafPlant, riceTuft, shortGrass, vergeClump } from "./vegetation";
 import { poleLamp } from "./lights";
 import { roadMaterial, specializeUber, uber, waterMaterial } from "../render/materials";
+import { Q } from "../render/quality";
 import { LAYER_REFLECT, LAYER_SHADOW, onLayers } from "../render/lightpasses";
 import { mulberry32, pick, range, type Rng } from "../core/rng";
 
@@ -261,18 +262,43 @@ function pushInst(list: Inst, x: number, y: number, z: number, ry: number, s: nu
   list.c.push(color ?? new THREE.Color(1, 1, 1));
 }
 
-function instMesh(geo: Geo, mat: THREE.Material, list: Inst): THREE.InstancedMesh | null {
+function instMesh(geo: Geo, mat: THREE.Material, list: Inst, thin = true): THREE.InstancedMesh | null {
   if (!list.m.length) return null;
-  const im = new THREE.InstancedMesh(geo, mat, list.m.length);
-  for (let i = 0; i < list.m.length; i++) {
-    im.setMatrixAt(i, list.m[i]);
-    im.setColorAt(i, list.c[i]);
+  // Decorative vegetation is thinned on the low path. A stable hash keeps the survivors spread
+  // evenly instead of dropping a contiguous band, so the paddies do not develop bald stripes.
+  const keep = thin && Q.veg < 0.999;
+  let n = list.m.length;
+  if (keep) {
+    n = 0;
+    for (let i = 0; i < list.m.length; i++) if (hash01(i) < Q.veg) n++;
+    if (!n) return null;
+  }
+  const im = new THREE.InstancedMesh(geo, mat, n);
+  if (!keep) {
+    for (let i = 0; i < list.m.length; i++) {
+      im.setMatrixAt(i, list.m[i]);
+      im.setColorAt(i, list.c[i]);
+    }
+  } else {
+    let j = 0;
+    for (let i = 0; i < list.m.length; i++) {
+      if (hash01(i) >= Q.veg) continue;
+      im.setMatrixAt(j, list.m[i]);
+      im.setColorAt(j, list.c[i]);
+      j++;
+    }
   }
   im.instanceMatrix.needsUpdate = true;
   if (im.instanceColor) im.instanceColor.needsUpdate = true;
   im.computeBoundingSphere();
   im.computeBoundingBox();
   return im;
+}
+
+/** Deterministic 0..1 hash for instance thinning (no RNG state, so chunks stay identical). */
+function hash01(i: number): number {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 function mesh(geo: Geo, mat: THREE.Material): THREE.Mesh {
@@ -863,8 +889,14 @@ export function buildChunk(k: number): Chunk {
   const farTrees: Record<string, Inst> = {};
   const addTree = (kind: TreeKind, u: number, z: number, s: number, far = false, rng: Rng = r) => {
     if (onTrail(u, z)) return;
+    // Thin whole trees on the low path. The gate sits before both the instance and the collider
+    // so a removed tree never leaves an invisible wall behind.
+    if (Q.treeDensity < 0.999 && rng() > Q.treeDensity) return;
     const variants = far ? P.far[kind] : P.trees[kind];
-    const vi = Math.floor(rng() * variants.length);
+    // On the low path every kind uses one prototype: three variant buckets per kind become one
+    // instanced draw per chunk instead of two or three, with scale/rotation variety preserved.
+    const roll = rng();
+    const vi = Q.low ? 0 : Math.floor(roll * variants.length);
     const key = `${kind}${vi}`;
     const bucket = far ? farTrees : trees;
     (bucket[key] ??= newInst());
@@ -1098,6 +1130,14 @@ export function buildChunk(k: number): Chunk {
     pushInst(rocks[Math.floor(r() * 2)], roadX(z) + u, groundH(u, z) - 0.25 * s, z, r() * 6.28, s);
   }
 
+  // Low-end: butterflies, flower spikes and hydrangea heads cost a full draw call per chunk for
+  // very few pixels. Drop those categories outright; the rest of the meadow stays.
+  if (Q.low) {
+    flies.m.length = flies.c.length = 0;
+    spikes.m.length = spikes.c.length = 0;
+    hyd.m.length = hyd.c.length = 0;
+  }
+
   // ---- assemble
   const S = LAYER_SHADOW, R = LAYER_REFLECT;
   const add = (o: THREE.Object3D | null, ...layers: number[]) => {
@@ -1117,7 +1157,10 @@ export function buildChunk(k: number): Chunk {
   const dbl = THREE.DoubleSide;
   /** Sub-pixel beyond `d` metres (fog + distance): the chunk drops it (see World.update). */
   const fine = (o: THREE.Object3D | null, d: number, ...layers: number[]) => {
-    if (o) o.userData.cull = d;
+    if (o) {
+      o.userData.cullBase = d;
+      o.userData.cull = d * Q.cull;
+    }
     add(o, ...layers);
   };
   fine(instMesh(P.rice, uber(ID.rice, -1, dbl), rice), 170);
@@ -1138,7 +1181,7 @@ export function buildChunk(k: number): Chunk {
   for (const [key, list] of Object.entries(trees)) {
     const kind = key.slice(0, -1) as TreeKind;
     const vi = Number(key.slice(-1));
-    const im = instMesh(P.trees[kind][vi], treeMat, list);
+    const im = instMesh(P.trees[kind][vi], treeMat, list, false);
     if (im) {
       // Leaf-card hero tree up close, the multi-lobe distant LOD far away and in the paddy mirror.
       im.userData.near = im.geometry;
@@ -1149,7 +1192,7 @@ export function buildChunk(k: number): Chunk {
   for (const [key, list] of Object.entries(farTrees)) {
     const kind = key.slice(0, -1) as TreeKind;
     const vi = Number(key.slice(-1));
-    add(instMesh(P.far[kind][vi], treeMat, list), R);
+    add(instMesh(P.far[kind][vi], treeMat, list, false), R);
   }
   void box;
   return { k, group, colliders };
@@ -1203,6 +1246,18 @@ export class World {
     for (const c of this.chunks) c.lodD = undefined;
   }
 
+  /** Runtime detail lever: tighten (or loosen) every decorative cull distance. */
+  setCullScale(s: number): void {
+    Q.cull = s;
+    for (const c of this.chunks) {
+      for (const o of c.group.children) {
+        const u = o.userData;
+        if (u.cullBase !== undefined) u.cull = u.cullBase * s;
+      }
+      c.lodD = undefined;
+    }
+  }
+
   /** Paddy mirror: every tree draws its distant LOD (the reflection is half-res and rippled). */
   reflectLod(on: boolean): void {
     for (const c of this.chunks)
@@ -1218,10 +1273,18 @@ export class World {
   }
 
   /** Deepest penetration plus the push-out normal (from the obstacle toward the point). */
-  contact(x: number, z: number, r: number): Contact {
-    const out: Contact = { pen: 0, nx: 0, nz: 0 };
+  contact(x: number, z: number, r: number, out: Contact = { pen: 0, nx: 0, nz: 0 }): Contact {
+    out.pen = 0;
+    out.nx = 0;
+    out.nz = 0;
     for (const c of this.chunks) {
       const oz = c.group.position.z;
+      // Chunk k holds local z in [-(k+1)*CHUNK, -k*CHUNK], shifted by its wrapped position.
+      const zMin = oz - (c.k + 1) * CHUNK;
+      const zMax = oz - c.k * CHUNK;
+      // A probe more than a car length outside that span cannot touch its colliders, and this
+      // is the physics loop's hottest function: skip the chunk entirely.
+      if (z < zMin - 8 || z > zMax + 8) continue;
       for (const k of c.colliders) {
         const dx = x - k.x, dz = z - (k.z + oz);
         const rr = r + k.r;
@@ -1244,6 +1307,9 @@ export class World {
     let tree = Infinity, house = Infinity;
     for (const c of this.chunks) {
       const oz = c.group.position.z;
+      const zMin = oz - (c.k + 1) * CHUNK;
+      const zMax = oz - c.k * CHUNK;
+      if (z < zMin - 40 || z > zMax + 40) continue;
       for (const k of c.colliders) {
         const dx = x - k.x, dz = z - (k.z + oz);
         const d = Math.sqrt(dx * dx + dz * dz) - k.r;
