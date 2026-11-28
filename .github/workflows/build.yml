@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      # 1. Checkout
+      # 1. Checkout repository
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -29,7 +29,7 @@ jobs:
         with:
           version: 10.18.3
 
-      # 3. Setup Node
+      # 3. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -40,20 +40,35 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      # 5. Setup Java
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      # 5. Setup Java 21 (IMPORTANT FIX)
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      # 6. Check Android SDK
-      - name: Check Android SDK
+      # 6. Verify Java
+      - name: Verify Java
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Checking Android SDK..."
+          echo "Checking Java version..."
+          java -version
+          javac -version
+
+          if ! javac -version 2>&1 | grep -q '21'; then
+            echo "::error::Java 21 is required"
+            exit 1
+          fi
+
+          echo "Java 21 configured successfully"
+
+      # 7. Check Android SDK
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
 
           if [ -z "${ANDROID_HOME:-}" ]; then
             echo "::error::ANDROID_HOME not found"
@@ -61,54 +76,66 @@ jobs:
           fi
 
           if [ ! -d "$ANDROID_HOME" ]; then
-            echo "::error::Android SDK directory missing"
+            echo "::error::Android SDK not found"
             exit 1
           fi
 
           echo "ANDROID_HOME=$ANDROID_HOME"
           echo "Android SDK found"
 
-      # 7. Build web app
+      # 8. Build web application
       - name: Build Web Application
         run: pnpm run build
 
-      # 8. Verify web build
+      # 9. Verify web build
       - name: Verify Web Build
+        shell: bash
         run: |
+          set -euo pipefail
+
           test -f dist/index.html
+
           echo "Web build successful"
 
-      # 9. Capacitor sync
+      # 10. Capacitor sync
       - name: Capacitor Sync
         run: pnpm exec cap sync android
 
-      # 10. Verify Android project
+      # 11. Verify Android project
       - name: Verify Android Project
+        shell: bash
         run: |
+          set -euo pipefail
+
           test -f android/gradlew
           test -d android/app
+
           echo "Android project ready"
 
-      # 11. Setup Gradle
+      # 12. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 12. Fix wrapper permission
+      # 13. Fix Gradle permission
       - name: Fix Gradle Permission
         working-directory: android
         shell: bash
         run: |
           set -euo pipefail
+
           chmod +x gradlew
+
+          echo "Gradle permission fixed"
           ls -l gradlew
 
-      # 13. Build APK with detailed logs
+      # 14. Build Debug APK
       - name: Build Debug APK
-        id: gradle_build
         working-directory: android
         shell: bash
         run: |
           set -o pipefail
+
+          echo "Building Android APK with Java 21..."
 
           ./gradlew assembleDebug \
             --no-daemon \
@@ -117,7 +144,7 @@ jobs:
             --console=plain \
             2>&1 | tee ../gradle-build.log
 
-      # 14. Verify APK
+      # 15. Verify APK
       - name: Verify APK
         shell: bash
         run: |
@@ -130,11 +157,11 @@ jobs:
             exit 1
           fi
 
-          echo "APK successfully generated"
+          echo "APK generated successfully!"
           ls -lh "$APK"
 
-      # 15. Upload APK
-      - name: Upload APK
+      # 16. Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: summer-cycle-rally-debug
@@ -142,7 +169,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 16. Upload Gradle error log
+      # 17. Upload diagnostic log
       - name: Upload Gradle Diagnostic Log
         if: always()
         uses: actions/upload-artifact@v4
